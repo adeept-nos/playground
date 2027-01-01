@@ -1,0 +1,7 @@
+# Maakt notebooks schoon voor elke commit: uitvoer en beelden gaan eruit.
+# Eenmalig instellen na een nieuwe clone: pre-commit install
+repos:
+  - repo: https://github.com/kynan/nbstripout
+    rev: 0.9.2
+    hooks:
+      - id: nbstripout

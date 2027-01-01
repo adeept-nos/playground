@@ -1,0 +1,7 @@
+# Foto's en video's van de robot blijven op de Pi
+opnames/
+
+# Hulpbestanden
+.ipynb_checkpoints/
+__pycache__/
+.lgd-nfy*

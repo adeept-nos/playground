@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="nl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Robot besturen</title>
+<style>
+  :root { --vlak:#fff; --rand:#c9d3d1; --tekst:#16302d; --kleur:#0b6b63; }
+  * { box-sizing:border-box; }
+  body { margin:0 auto; max-width:1100px; padding:16px; font:16px/1.4 system-ui,sans-serif; background:#eef2f1; color:var(--tekst); }
+  h1 { font-size:22px; margin:0 0 12px; }
+  main { display:grid; grid-template-columns:minmax(0,1.7fr) minmax(280px,1fr); gap:16px; align-items:start; }
+  #beeld { display:block; width:100%; aspect-ratio:4/3; background:#16302d; border-radius:10px; }
+  .status { display:flex; flex-wrap:wrap; gap:6px 20px; margin:10px 0 0; }
+  section { background:var(--vlak); border:1px solid var(--rand); border-radius:10px; padding:12px; margin-bottom:12px; }
+  h2 { font-size:15px; margin:0 0 8px; }
+  .kruis { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+  button { min-height:56px; font:inherit; font-weight:600; border:1px solid var(--rand); border-radius:8px; background:#f5f8f7; color:inherit;
+           cursor:pointer; touch-action:none; user-select:none; -webkit-user-select:none; }
+  .klein button { min-height:44px; }
+  button:active, button.aan { background:var(--kleur); color:#fff; }
+  button:focus-visible { outline:3px solid #e39b1f; outline-offset:2px; }
+  #stop { background:#b3261e; color:#fff; border-color:#b3261e; }
+  #slim { width:100%; }
+  input { width:100%; accent-color:var(--kleur); }
+  .proef { background:#ffe9bd; padding:8px 12px; border-radius:8px; margin:0 0 12px; }
+  .knoppen { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:12px; }
+  #video.aan { background:#b3261e; border-color:#b3261e; }
+  #opnames { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px; }
+  #opnames img, #opnames .film { display:grid; place-items:center; width:100%; aspect-ratio:4/3; object-fit:cover; border-radius:6px; background:#16302d; color:#fff; font-weight:600; }
+  #opnames button { min-height:36px; padding:0 12px; margin-top:6px; font-size:14px; color:#b3261e; touch-action:manipulation; }
+  #opnames button:active { color:#fff; background:#b3261e; }
+  #opnames a { color:var(--kleur); font-size:14px; overflow-wrap:anywhere; }
+  @media (max-width:760px) { main { grid-template-columns:1fr; } }
+</style>
+<h1>Robot besturen</h1>
+{% if proef %}<p class="proef">Proefstand: de wielen staan stil. De kop en de camera werken wel.</p>{% endif %}
+<main>
+  <div>
+    <img id="beeld" alt="Camerabeeld van de robot">
+    <div class="status" aria-live="off">
+      <span>Afstand: <b id="afstand">–</b></span>
+      <span>Accu: <b id="accu">–</b></span>
+      <span id="verbinding">Verbinden…</span>
+    </div>
+    <div class="knoppen">
+      <button id="foto">Foto maken</button>
+      <button id="video">Video opnemen</button>
+    </div>
+    <p id="opnamemelding" role="status"></p>
+  </div>
+  <div>
+    <section>
+      <h2>Rijden (houd ingedrukt, of gebruik de pijltjes)</h2>
+      <div class="kruis">
+        <span></span><button data-rijd="vooruit">Vooruit</button><span></span>
+        <button data-rijd="links">Links</button><button id="stop">STOP</button><button data-rijd="rechts">Rechts</button>
+        <span></span><button data-rijd="achteruit">Achteruit</button><span></span>
+      </div>
+      <p><label>Snelheid: <b id="snelheidtekst">40</b>%
+        <input id="snelheid" type="range" min="20" max="{{ max }}" step="5" value="40"></label></p>
+    </section>
+    <section class="klein">
+      <h2>Kop</h2>
+      <div class="kruis">
+        <span></span><button data-kop="omhoog">Omhoog</button><span></span>
+        <button data-kop="links">Links</button><button data-kop="midden">Midden</button><button data-kop="rechts">Rechts</button>
+        <span></span><button data-kop="omlaag">Omlaag</button><span></span>
+      </div>
+    </section>
+    <section>
+      <h2>Zelf rijden</h2>
+      <button id="slim">Start slim rijden</button>
+      <p id="melding">Uit</p>
+    </section>
+  </div>
+</main>
+<section>
+  <h2>Opnames</h2>
+  <ul id="opnames"></ul>
+  <p id="geen">Nog geen foto's of video's.</p>
+</section>
+<script>
+const $ = id => document.getElementById(id);
+const stuur = pad => fetch(pad, {method: "POST"}).catch(() => {});
+
+// Camera: een enkele stroom. Valt die weg, dan opnieuw verbinden.
+const beeld = $("beeld");
+const verbindCamera = () => { beeld.src = "/camera?" + Date.now(); };
+beeld.onerror = () => setTimeout(verbindCamera, 1000);
+verbindCamera();
+
+// Rijden: zolang je drukt, stuurt de pagina steeds een bericht. Stopt dat, dan stopt de robot.
+let kant = null, klok = null;
+const rijBericht = () => stuur(`/rijd/${kant}?snelheid=${$("snelheid").value}`);
+function rijd(nieuw) {
+  if (kant === nieuw) return;
+  clearInterval(klok);
+  kant = nieuw;
+  rijBericht();
+  klok = setInterval(rijBericht, 200);
+  document.querySelectorAll("[data-rijd]").forEach(k => k.classList.toggle("aan", k.dataset.rijd === kant));
+}
+function los() {
+  if (kant === null) return;
+  clearInterval(klok);
+  kant = null;
+  document.querySelectorAll("[data-rijd]").forEach(k => k.classList.remove("aan"));
+  stuur("/stop");
+}
+document.querySelectorAll("[data-rijd]").forEach(knop => {
+  knop.onpointerdown = e => { knop.setPointerCapture(e.pointerId); rijd(knop.dataset.rijd); };
+  knop.onpointerup = knop.onpointercancel = los;
+  knop.oncontextmenu = e => e.preventDefault();
+});
+const TOETS = {ArrowUp: "vooruit", ArrowDown: "achteruit", ArrowLeft: "links", ArrowRight: "rechts"};
+addEventListener("keydown", e => {
+  if (e.key === "Escape") { los(); stuur("/stop"); }
+  if (!TOETS[e.key] || e.target.id === "snelheid") return;
+  e.preventDefault();
+  if (!e.repeat) rijd(TOETS[e.key]);
+});
+addEventListener("keyup", e => { if (TOETS[e.key] === kant) los(); });
+addEventListener("blur", los);
+document.addEventListener("visibilitychange", () => { if (document.hidden) los(); });
+
+$("stop").onclick = () => { los(); stuur("/stop"); };
+$("snelheid").oninput = e => { $("snelheidtekst").textContent = e.target.value; };
+document.querySelectorAll("[data-kop]").forEach(k => k.onclick = () => stuur("/kop/" + k.dataset.kop));
+let slimAan = false;
+$("slim").onclick = () => stuur(slimAan ? "/stop" : "/slim").then(toonStatus);
+
+// Foto's en video's
+let videoAan = false;
+async function neemOp(pad, tekst) {
+  try {
+    const r = await fetch(pad, {method: "POST"});
+    const s = await r.json();
+    $("opnamemelding").textContent = s.fout || tekst(s.naam);
+  } catch {
+    $("opnamemelding").textContent = "Dat is niet gelukt.";
+  }
+  toonOpnames();
+}
+$("foto").onclick = () => neemOp("/foto", naam => "Opgeslagen: " + naam);
+$("video").onclick = async () => {
+  $("video").disabled = true;
+  await neemOp(videoAan ? "/video/stop" : "/video/start", naam => videoAan ? "Opgeslagen: " + naam : "Video loopt…");
+  await toonStatus();
+  $("video").disabled = false;
+};
+async function toonOpnames() {
+  const lijst = await fetch("/opnames").then(r => r.json()).catch(() => null);
+  if (!lijst) return;
+  $("geen").hidden = lijst.length > 0;
+  $("opnames").replaceChildren(...lijst.map(o => {
+    const pad = "/opnames/" + encodeURIComponent(o.naam), li = document.createElement("li");
+    const open = document.createElement("a"), laad = document.createElement("a");
+    open.href = pad; open.target = "_blank";
+    const plaatje = document.createElement(o.naam.endsWith(".jpg") ? "img" : "span");
+    if (plaatje.tagName === "IMG") { plaatje.src = pad; plaatje.alt = o.naam; plaatje.loading = "lazy"; }
+    else { plaatje.className = "film"; plaatje.textContent = "▶ Video"; }
+    open.append(plaatje, o.naam);
+    laad.href = pad + "?download"; laad.textContent = `Downloaden (${o.mb} MB)`;
+    const wis = document.createElement("button");
+    wis.textContent = "Wissen";
+    wis.setAttribute("aria-label", "Wissen: " + o.naam);
+    wis.onclick = () => {
+      if (confirm(`${o.naam} wissen? Dit kun je niet terugdraaien.`)) neemOp(pad + "/wis", naam => "Gewist: " + naam);
+    };
+    li.append(open, document.createElement("br"), laad, document.createElement("br"), wis);
+    return li;
+  }));
+}
+toonOpnames();
+
+// Status, en na een onderbreking ook de camera opnieuw verbinden.
+let weg = false;
+async function toonStatus() {
+  try {
+    const r = await fetch("/status", {signal: AbortSignal.timeout(2000)});
+    if (!r.ok) throw new Error();
+    const s = await r.json();
+    $("afstand").textContent = s.afstand === null ? "geen meting" : s.afstand >= 200 ? "meer dan 2 m" : s.afstand + " cm";
+    $("accu").textContent = s.accu.toFixed(1) + " V" + (s.accu < 6.75 ? " (bijna leeg)" : "");
+    $("melding").textContent = s.melding;
+    slimAan = s.slim;
+    $("slim").textContent = slimAan ? "Stop slim rijden" : "Start slim rijden";
+    $("slim").classList.toggle("aan", slimAan);
+    if (videoAan && s.video === null) toonOpnames();
+    videoAan = s.video !== null;
+    $("video").classList.toggle("aan", videoAan);
+    $("video").textContent = videoAan ? `Stop video (${Math.floor(s.video / 60)}:${String(s.video % 60).padStart(2, "0")})` : "Video opnemen";
+    $("verbinding").textContent = "Verbonden";
+    if (weg) { weg = false; verbindCamera(); }
+  } catch {
+    weg = true;
+    $("verbinding").textContent = "Geen verbinding. Is het programma herstart? Open dan de nieuwe link.";
+  }
+}
+setInterval(toonStatus, 500);
+toonStatus();
+</script>
+</html>
