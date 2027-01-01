@@ -8,3 +8,7 @@ leerdata/
 .ipynb_checkpoints/
 __pycache__/
 .lgd-nfy*
+
+# Trainen op de MacBook
+.venv/
+trainen/model/

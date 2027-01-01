@@ -1,0 +1,17 @@
+[project]
+name = "trainen"
+version = "0.1.0"
+description = "Traint een klein neuraal netwerk dat ziet of de weg vrij is"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "matplotlib>=3.11.2",
+    "notebook>=7.7.0",
+    "numpy>=2.6.0",
+    "onnx>=1.24.0",
+    "onnxscript>=0.7.2",
+    "opencv-python-headless>=5.1.0.95",
+    "torch>=2.16.0",
+]
+
+[tool.uv]
+package = false
