@@ -79,8 +79,9 @@
     <section>
       <h2>Leren</h2>
       <button id="leren">Start verzamelen</button>
-      <button id="blok" disabled>Dit is geblokkeerd</button>
+      <button id="blok">Dit is geblokkeerd</button>
       <p id="leermelding">Uit</p>
+      <p id="blokmelding" role="status"></p>
       <label>Vrij: <b id="nvrij">0</b> van 500<progress id="pvrij" max="500" value="0"></progress></label>
       <label>Geblokkeerd: <b id="nblok">0</b> van 500<progress id="pblok" max="500" value="0"></progress></label>
     </section>
@@ -190,7 +191,7 @@ let leerAan = false;
 async function leerActie(actie) {
   const r = await fetch("/leren/" + actie, {method: "POST"}).then(r => r.json()).catch(() => ({fout: "Dat is niet gelukt."}));
   await toonStatus();
-  if (r.fout) $("leermelding").textContent = r.fout;
+  $("blokmelding").textContent = r.fout || (actie === "geblokkeerd" ? `Foto bewaard als geblokkeerd (${r.aantal.geblokkeerd})` : "");
 }
 $("leren").onclick = () => leerActie(leerAan ? "stop" : "start");
 $("blok").onclick = () => leerActie("geblokkeerd");
@@ -215,7 +216,6 @@ async function toonStatus() {
     leerAan = s.leren.bezig;
     $("leren").textContent = leerAan ? "Stop verzamelen" : "Start verzamelen";
     $("leren").classList.toggle("aan", leerAan);
-    $("blok").disabled = !leerAan;
     $("leermelding").textContent = s.leren.melding;
     $("nvrij").textContent = $("pvrij").value = s.leren.vrij;
     $("nblok").textContent = $("pblok").value = s.leren.geblokkeerd;

@@ -221,17 +221,20 @@ class Verzamelaar:
     def bezig(self):
         return self.draad is not None and self.draad.is_alive()
 
+    def nieuwe_map(self):
+        if shutil.disk_usage(HIER).free < MINSTENS_VRIJ_GB * 1e9:
+            raise OSError("De geheugenkaart is bijna vol")
+        self.map = os.path.join(LEERDATA, time.strftime("%Y-%m-%d_%H-%M-%S"))
+        os.makedirs(self.map)
+        with open(os.path.join(self.map, "labels.csv"), "w", newline="") as f:
+            csv.writer(f).writerow(self.KOPPEN)
+        self.nummer, self.vorige = 0, None
+
     def start(self):
         with self.slot:
             if self.bezig():
                 return
-            if shutil.disk_usage(HIER).free < MINSTENS_VRIJ_GB * 1e9:
-                raise OSError("De geheugenkaart is bijna vol")
-            self.map = os.path.join(LEERDATA, time.strftime("%Y-%m-%d_%H-%M-%S"))
-            os.makedirs(self.map)
-            with open(os.path.join(self.map, "labels.csv"), "w", newline="") as f:
-                csv.writer(f).writerow(self.KOPPEN)
-            self.nummer, self.vorige = 0, None
+            self.nieuwe_map()
             self.melding = "Verzamelt"
             self.einde.clear()
             self.draad = threading.Thread(target=self.verzamel, daemon=True)
@@ -248,6 +251,11 @@ class Verzamelaar:
             beeld, cm = camera.klein, afstand()
             if beeld is None or (cm is None and not handmatig):
                 return False
+            if handmatig and not self.bezig():    # de knop werkt ook zonder verzamelen
+                if self.map is None:
+                    self.nieuwe_map()
+                elif shutil.disk_usage(HIER).free < MINSTENS_VRIJ_GB * 1e9:
+                    raise OSError("De geheugenkaart is bijna vol")
             foto = cv2.resize(beeld, (320, 240), interpolation=cv2.INTER_AREA)
             mini = cv2.cvtColor(cv2.resize(foto, (32, 24), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
             if not handmatig and self.vorige is not None and cv2.absdiff(mini, self.vorige).mean() < LEER_VERSCHIL:
@@ -267,7 +275,7 @@ class Verzamelaar:
         try:
             while not self.einde.wait(LEER_PAUZE):
                 if time.monotonic() > klaar:
-                    self.melding = "Klaar: de tijd is om"
+                    self.melding = f"Gestopt: de {LEER_MINUTEN} minuten zijn om. Druk op Start verzamelen om door te gaan."
                     return
                 if self.nummer % 100 == 99 and shutil.disk_usage(HIER).free < MINSTENS_VRIJ_GB * 1e9:
                     raise OSError("De geheugenkaart is bijna vol")
@@ -507,9 +515,8 @@ def leren(actie):
         elif actie == "stop":
             leer.stop()
         elif actie == "geblokkeerd":
-            if not leer.bezig():
-                return jsonify(fout="Druk eerst op Start verzamelen."), 409
-            leer.bewaar("geblokkeerd")
+            if not leer.bewaar("geblokkeerd"):
+                return jsonify(fout="Er is nog geen camerabeeld. Probeer het zo nog eens."), 503
         else:
             abort(404)
     except OSError as fout:
