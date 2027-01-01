@@ -24,6 +24,10 @@
   input { width:100%; accent-color:var(--kleur); }
   .proef { background:#ffe9bd; padding:8px 12px; border-radius:8px; margin:0 0 12px; }
   .knoppen { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:12px; }
+  #leren { width:100%; }
+  #blok { width:100%; margin-top:8px; }
+  button:disabled { opacity:.5; cursor:default; }
+  progress { width:100%; height:12px; accent-color:var(--kleur); }
   #video.aan { background:#b3261e; border-color:#b3261e; }
   #opnames { list-style:none; margin:0; padding:0; display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:12px; }
   #opnames img, #opnames .film { display:grid; place-items:center; width:100%; aspect-ratio:4/3; object-fit:cover; border-radius:6px; background:#16302d; color:#fff; font-weight:600; }
@@ -71,6 +75,14 @@
       <h2>Zelf rijden</h2>
       <button id="slim">Start slim rijden</button>
       <p id="melding">Uit</p>
+    </section>
+    <section>
+      <h2>Leren</h2>
+      <button id="leren">Start verzamelen</button>
+      <button id="blok" disabled>Dit is geblokkeerd</button>
+      <p id="leermelding">Uit</p>
+      <label>Vrij: <b id="nvrij">0</b> van 500<progress id="pvrij" max="500" value="0"></progress></label>
+      <label>Geblokkeerd: <b id="nblok">0</b> van 500<progress id="pblok" max="500" value="0"></progress></label>
     </section>
   </div>
 </main>
@@ -173,6 +185,16 @@ async function toonOpnames() {
 }
 toonOpnames();
 
+// Leren: foto's verzamelen
+let leerAan = false;
+async function leerActie(actie) {
+  const r = await fetch("/leren/" + actie, {method: "POST"}).then(r => r.json()).catch(() => ({fout: "Dat is niet gelukt."}));
+  await toonStatus();
+  if (r.fout) $("leermelding").textContent = r.fout;
+}
+$("leren").onclick = () => leerActie(leerAan ? "stop" : "start");
+$("blok").onclick = () => leerActie("geblokkeerd");
+
 // Status, en na een onderbreking ook de camera opnieuw verbinden.
 let weg = false;
 async function toonStatus() {
@@ -190,6 +212,13 @@ async function toonStatus() {
     videoAan = s.video !== null;
     $("video").classList.toggle("aan", videoAan);
     $("video").textContent = videoAan ? `Stop video (${Math.floor(s.video / 60)}:${String(s.video % 60).padStart(2, "0")})` : "Video opnemen";
+    leerAan = s.leren.bezig;
+    $("leren").textContent = leerAan ? "Stop verzamelen" : "Start verzamelen";
+    $("leren").classList.toggle("aan", leerAan);
+    $("blok").disabled = !leerAan;
+    $("leermelding").textContent = s.leren.melding;
+    $("nvrij").textContent = $("pvrij").value = s.leren.vrij;
+    $("nblok").textContent = $("pblok").value = s.leren.geblokkeerd;
     $("verbinding").textContent = "Verbonden";
     if (weg) { weg = false; verbindCamera(); }
   } catch {

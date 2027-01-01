@@ -6,6 +6,8 @@ Stoppen:   Ctrl+C
 """
 import argparse
 import atexit
+import csv
+import glob
 import hmac
 import os
 import re
@@ -46,6 +48,11 @@ SLIM_SECONDEN = 120                    # zelf rijden stopt altijd na deze tijd
 OPNAMES = os.path.join(HIER, "opnames")   # hier komen foto's en video's
 VIDEO_MINUTEN = 10                     # een video stopt altijd na deze tijd
 MINSTENS_VRIJ_GB = 1                   # minder ruimte op de kaart: niet opnemen
+
+LEERDATA = os.path.join(HIER, "leerdata")  # hier komen de foto's om van te leren
+LEER_PAUZE = 0.25                      # zoveel seconden tussen twee leerfoto's
+LEER_MINUTEN = 10                      # verzamelen stopt altijd na deze tijd
+LEER_VERSCHIL = 4                      # lijkt een foto te veel op de vorige: overslaan
 
 
 # ---------- Wielen en kop ----------
@@ -106,6 +113,7 @@ def afstand():
 class Camera:
     def __init__(self):
         self.beeld = None
+        self.klein = None         # hetzelfde beeld als getallen, voor het leren
         self.nummer = 0
         self.nieuw = threading.Condition()
         self.picam = Picamera2()
@@ -121,11 +129,12 @@ class Camera:
 
     def maak_beelden(self):
         while True:
-            klein = cv2.cvtColor(self.picam.capture_array("lores"), cv2.COLOR_YUV420p2BGR)
+            klein = cv2.cvtColor(self.picam.capture_array("lores"), cv2.COLOR_YUV2BGR_I420)
             goed, jpeg = cv2.imencode(".jpg", klein, [cv2.IMWRITE_JPEG_QUALITY, 75])
             if goed:
                 with self.nieuw:
                     self.beeld = jpeg.tobytes()
+                    self.klein = klein
                     self.nummer += 1
                     self.nieuw.notify_all()
             time.sleep(0.03)      # ongeveer 20 beelden per seconde
@@ -180,6 +189,92 @@ def nieuwe_naam(soort, einde):
     while os.path.exists(os.path.join(OPNAMES, naam)):
         naam, n = f"{basis}_{n}.{einde}", n + 1
     return naam
+
+
+# ---------- Leren: foto's verzamelen, met de gemeten afstand erbij ----------
+class Verzamelaar:
+    """Elke keer dat je verzamelt, komt er een map bij met foto's en een labels.csv.
+
+    De afstandssensor is de leraar: dichterbij dan STOP_CM is "geblokkeerd", anders "vrij".
+    In labels.csv staat de afstand zelf, dus die grens kun je later nog veranderen.
+    """
+    KOPPEN = ["bestand", "afstand_cm", "handmatig", "links", "rechts", "kop_lr", "kop_od"]
+
+    def __init__(self):
+        self.slot = threading.Lock()
+        self.einde = threading.Event()
+        self.draad = None
+        self.map = None
+        self.vorige = None
+        self.nummer = 0
+        self.melding = "Uit"
+        self.aantal = {"vrij": 0, "geblokkeerd": 0}
+        for bestand in glob.glob(os.path.join(LEERDATA, "*", "labels.csv")):
+            with open(bestand, newline="") as f:
+                for rij in csv.DictReader(f):
+                    self.aantal[self.soort(float(rij["afstand_cm"] or 0), rij["handmatig"])] += 1
+
+    @staticmethod
+    def soort(cm, handmatig):
+        return handmatig or ("geblokkeerd" if cm <= STOP_CM else "vrij")
+
+    def bezig(self):
+        return self.draad is not None and self.draad.is_alive()
+
+    def start(self):
+        with self.slot:
+            if self.bezig():
+                return
+            if shutil.disk_usage(HIER).free < MINSTENS_VRIJ_GB * 1e9:
+                raise OSError("De geheugenkaart is bijna vol")
+            self.map = os.path.join(LEERDATA, time.strftime("%Y-%m-%d_%H-%M-%S"))
+            os.makedirs(self.map)
+            with open(os.path.join(self.map, "labels.csv"), "w", newline="") as f:
+                csv.writer(f).writerow(self.KOPPEN)
+            self.nummer, self.vorige = 0, None
+            self.melding = "Verzamelt"
+            self.einde.clear()
+            self.draad = threading.Thread(target=self.verzamel, daemon=True)
+            self.draad.start()
+
+    def stop(self):
+        self.einde.set()
+        if self.bezig():
+            self.draad.join(2)
+
+    def bewaar(self, handmatig=""):
+        """Bewaar een foto. Geeft False als de foto niet nuttig is."""
+        with self.slot:
+            beeld, cm = camera.klein, afstand()
+            if beeld is None or (cm is None and not handmatig):
+                return False
+            foto = cv2.resize(beeld, (320, 240), interpolation=cv2.INTER_AREA)
+            mini = cv2.cvtColor(cv2.resize(foto, (32, 24), interpolation=cv2.INTER_AREA), cv2.COLOR_BGR2GRAY)
+            if not handmatig and self.vorige is not None and cv2.absdiff(mini, self.vorige).mean() < LEER_VERSCHIL:
+                return False
+            naam = f"{self.nummer + 1:05d}.jpg"
+            if not cv2.imwrite(os.path.join(self.map, naam), foto, [cv2.IMWRITE_JPEG_QUALITY, 90]):
+                raise OSError("Foto opslaan is niet gelukt")
+            with open(os.path.join(self.map, "labels.csv"), "a", newline="") as f:
+                csv.writer(f).writerow([naam, "" if cm is None else round(cm, 1), handmatig, *robot.snelheid, *robot.hoek])
+            self.nummer += 1
+            self.vorige = mini
+            self.aantal[self.soort(cm, handmatig)] += 1
+            return True
+
+    def verzamel(self):
+        klaar = time.monotonic() + LEER_MINUTEN * 60
+        try:
+            while not self.einde.wait(LEER_PAUZE):
+                if time.monotonic() > klaar:
+                    self.melding = "Klaar: de tijd is om"
+                    return
+                if self.nummer % 100 == 99 and shutil.disk_usage(HIER).free < MINSTENS_VRIJ_GB * 1e9:
+                    raise OSError("De geheugenkaart is bijna vol")
+                self.bewaar()
+            self.melding = "Uit"
+        except Exception as fout:
+            self.melding = f"Gestopt door een fout: {fout}"
 
 
 # ---------- Zelf rijden ----------
@@ -404,12 +499,31 @@ def opname_wissen(naam):
     return jsonify(naam=naam)
 
 
+@app.post("/leren/<actie>")
+def leren(actie):
+    try:
+        if actie == "start":
+            leer.start()
+        elif actie == "stop":
+            leer.stop()
+        elif actie == "geblokkeerd":
+            if not leer.bezig():
+                return jsonify(fout="Druk eerst op Start verzamelen."), 409
+            leer.bewaar("geblokkeerd")
+        else:
+            abort(404)
+    except OSError as fout:
+        return jsonify(fout=str(fout)), 507
+    return jsonify(aantal=leer.aantal)
+
+
 @app.get("/status")
 def status():
     cm = afstand()
     return jsonify(afstand=None if cm is None else round(cm), accu=round(accu, 1),
                    slim=slim.bezig(), melding=slim.melding, wielen=robot.snelheid,
-                   video=camera.video_seconden())
+                   video=camera.video_seconden(),
+                   leren={"bezig": leer.bezig(), "melding": leer.melding, **leer.aantal})
 
 
 def bewaak():
@@ -449,6 +563,7 @@ if __name__ == "__main__":
     camera = Camera()
     atexit.register(camera.stop_video)     # een lopende video netjes afmaken
     slim = SlimRijden()
+    leer = Verzamelaar()
     threading.Thread(target=bewaak, daemon=True).start()
 
     adres = os.popen("hostname -I").read().split()

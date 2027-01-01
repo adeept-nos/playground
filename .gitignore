@@ -1,6 +1,9 @@
 # Foto's en video's van de robot blijven op de Pi
 opnames/
 
+# Foto's om het neurale netwerk mee te trainen
+leerdata/
+
 # Hulpbestanden
 .ipynb_checkpoints/
 __pycache__/
